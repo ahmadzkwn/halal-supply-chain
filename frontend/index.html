@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Halal Supply Chain · Stakeholder Dashboard</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 28 9v14l-12 7-12-7V9z' fill='%231f1d18'/%3E%3Cpath d='m10 16 4 4 8-8' stroke='%23f7c948' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="index.html">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2 28 9v14l-12 7-12-7V9z" fill="#1f1d18"/><path d="m10 16 4 4 8-8" stroke="#f7c948" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span class="brand-text"><strong>Halal Supply Chain</strong><small>Omega-3 Softgel Tracking · BloxChain</small></span>
+    </a>
+    <div class="topbar-right">
+      <a class="btn btn-ghost-dark" href="verify.html" target="_blank" rel="noopener">Consumer verification</a>
+      <span id="networkPill" class="net-pill"><span class="dot"></span><span>Loading…</span></span>
+      <button id="connectBtn" class="btn btn-dark" type="button">Connect MetaMask</button>
+    </div>
+  </header>
+
+  <div id="banners" class="banners container"></div>
+
+  <main class="container">
+    <section id="accountCard" class="account-card card" hidden></section>
+
+    <nav class="tabs" id="tabs" role="tablist">
+      <button class="tab" data-tab="overview" role="tab">Overview</button>
+      <button class="tab" data-tab="admin" role="tab">System Admin</button>
+      <button class="tab" data-tab="producer" role="tab">Producer</button>
+      <button class="tab" data-tab="authority" role="tab">Halal Authority</button>
+      <button class="tab" data-tab="distributor" role="tab">Distributor</button>
+      <button class="tab" data-tab="retailer" role="tab">Retailer</button>
+    </nav>
+
+    <!-- ============================== OVERVIEW ============================== -->
+    <section class="panel" data-panel="overview">
+      <div class="panel-head">
+        <div>
+          <h1>Supply chain overview</h1>
+          <p class="muted">Every batch and every hand-over, read live from the smart contract's storage and events.</p>
+        </div>
+        <button id="refreshBtn" class="btn btn-secondary" type="button">Refresh</button>
+      </div>
+      <div id="stats" class="stats"></div>
+      <div class="grid-2-1">
+        <div class="card">
+          <h2>All batches</h2>
+          <div id="allBatches"></div>
+        </div>
+        <div class="stack">
+          <div class="card">
+            <h2>Recent activity</h2>
+            <div id="recentActivity"></div>
+          </div>
+          <div class="card">
+            <h2>Smart contract</h2>
+            <dl id="contractInfo" class="kv"></dl>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================== SYSTEM ADMIN (UC1) ============================== -->
+    <section class="panel" data-panel="admin" hidden>
+      <div class="panel-head">
+        <div>
+          <span class="uc">UC1</span>
+          <h1>System Admin</h1>
+          <p class="muted">The contract deployer registers wallet addresses for each stakeholder role.</p>
+        </div>
+      </div>
+      <div class="role-guard" data-guard="admin"></div>
+      <div class="grid-1-1">
+        <form id="registerForm" class="card form" autocomplete="off">
+          <h2>Register a stakeholder</h2>
+          <label>Role
+            <select name="role" required>
+              <option value="producer">Producer (Manufacturer)</option>
+              <option value="authority">Halal Authority (JAKIM)</option>
+              <option value="distributor">Distributor (Logistics)</option>
+              <option value="retailer">Retailer (Pharmacy)</option>
+            </select>
+          </label>
+          <label>Wallet address
+            <input name="address" placeholder="0x…" required spellcheck="false" />
+          </label>
+          <button class="btn btn-primary" type="submit">Register role</button>
+          <p class="hint">Roles cannot be removed in this version of the contract, so double-check the address.</p>
+        </form>
+        <form id="lookupForm" class="card form" autocomplete="off">
+          <h2>Check an address</h2>
+          <label>Wallet address
+            <input name="address" placeholder="0x…" required spellcheck="false" />
+          </label>
+          <button class="btn btn-secondary" type="submit">Look up roles</button>
+          <div id="lookupResult"></div>
+        </form>
+      </div>
+      <div class="card">
+        <h2>Registered stakeholders</h2>
+        <div id="stakeholderTable"></div>
+      </div>
+    </section>
+
+    <!-- ============================== PRODUCER (UC2, UC4) ============================== -->
+    <section class="panel" data-panel="producer" hidden>
+      <div class="panel-head">
+        <div>
+          <span class="uc">UC2</span><span class="uc">UC4</span>
+          <h1>Producer</h1>
+          <p class="muted">Register new production batches and hand certified batches over to a Distributor.</p>
+        </div>
+      </div>
+      <div class="role-guard" data-guard="producer"></div>
+      <div class="grid-1-1">
+        <form id="createForm" class="card form" autocomplete="off">
+          <h2>Create a batch</h2>
+          <label>Batch ID
+            <input name="batchId" placeholder="OMG-2026-001" required maxlength="64" spellcheck="false" />
+          </label>
+          <label>Product name
+            <input name="productName" placeholder="PureSea Halal Omega-3 Softgel 1000mg" required maxlength="120" />
+          </label>
+          <div class="row-2">
+            <label>Manufacturing date
+              <input name="mfgDate" type="date" required />
+            </label>
+            <label>Expiry date
+              <input name="expDate" type="date" required />
+            </label>
+          </div>
+          <button class="btn btn-primary" type="submit">Create batch</button>
+        </form>
+        <form id="toDistributorForm" class="card form" autocomplete="off">
+          <h2>Transfer to Distributor</h2>
+          <label>Batch ID
+            <input name="batchId" list="producerReadyList" placeholder="A certified batch you hold" required spellcheck="false" />
+            <datalist id="producerReadyList"></datalist>
+          </label>
+          <label>Distributor
+            <select name="recipient" data-role-select="distributor" required></select>
+          </label>
+          <input name="customRecipient" placeholder="0x… other address" hidden spellcheck="false" />
+          <button class="btn btn-primary" type="submit">Transfer custody</button>
+          <p class="hint">Only Halal-certified batches can leave the Producer.</p>
+        </form>
+      </div>
+      <div class="card">
+        <h2>Batches you produced</h2>
+        <div id="producerBatches"></div>
+      </div>
+    </section>
+
+    <!-- ============================== HALAL AUTHORITY (UC3) ============================== -->
+    <section class="panel" data-panel="authority" hidden>
+      <div class="panel-head">
+        <div>
+          <span class="uc">UC3</span>
+          <h1>Halal Authority (JAKIM)</h1>
+          <p class="muted">After the off-chain inspection, record the official Halal certificate reference on-chain.</p>
+        </div>
+      </div>
+      <div class="role-guard" data-guard="authority"></div>
+      <div class="grid-1-1">
+        <div class="card">
+          <h2>Awaiting certification</h2>
+          <div id="pendingCert"></div>
+        </div>
+        <form id="certifyForm" class="card form" autocomplete="off">
+          <h2>Certify a batch</h2>
+          <label>Batch ID
+            <input name="batchId" list="pendingList" placeholder="OMG-2026-001" required spellcheck="false" />
+            <datalist id="pendingList"></datalist>
+          </label>
+          <label>JAKIM certificate reference
+            <input name="certRef" placeholder="JAKIM-MS1500-2026-0881" required maxlength="80" spellcheck="false" />
+          </label>
+
+          <fieldset class="ipfs-box">
+            <legend><span class="bonus-tag">Bonus</span> Certificate document on IPFS (optional)</legend>
+            <div class="seg" role="radiogroup">
+              <label><input type="radio" name="ipfsMode" value="none" checked /> None</label>
+              <label><input type="radio" name="ipfsMode" value="upload" /> Upload file</label>
+              <label><input type="radio" name="ipfsMode" value="cid" /> Paste CID</label>
+            </div>
+            <div data-ipfs="upload" hidden>
+              <label>Certificate file (PDF or image)
+                <input name="certFile" type="file" accept="application/pdf,image/*" />
+              </label>
+              <label><span>Pinata JWT <span class="muted small">(saved in this browser only)</span></span>
+                <input name="pinataJwt" type="password" placeholder="eyJhbGciOi…" spellcheck="false" autocomplete="off" />
+              </label>
+            </div>
+            <div data-ipfs="cid" hidden>
+              <label>IPFS CID
+                <input name="cid" placeholder="bafy… or Qm…" spellcheck="false" />
+              </label>
+            </div>
+            <p class="hint">The CID is a fingerprint of the file. It is saved on-chain with the reference, so nobody can swap the certificate later without it showing.</p>
+          </fieldset>
+
+          <button class="btn btn-primary" type="submit">Certify as Halal</button>
+        </form>
+      </div>
+      <div class="card">
+        <h2>Certified by you</h2>
+        <div id="certifiedByMe"></div>
+      </div>
+    </section>
+
+    <!-- ============================== DISTRIBUTOR (UC5, UC6) ============================== -->
+    <section class="panel" data-panel="distributor" hidden>
+      <div class="panel-head">
+        <div>
+          <span class="uc">UC5</span><span class="uc">UC6</span>
+          <h1>Distributor</h1>
+          <p class="muted">Mark received batches as in transit, then deliver them to a registered Retailer.</p>
+        </div>
+      </div>
+      <div class="role-guard" data-guard="distributor"></div>
+      <div class="grid-2-1">
+        <div class="card">
+          <h2>Batches in your custody</h2>
+          <div id="distributorBatches"></div>
+        </div>
+        <form id="toRetailerForm" class="card form" autocomplete="off">
+          <h2>Transfer to Retailer</h2>
+          <label>Batch ID
+            <input name="batchId" list="inTransitList" placeholder="An in-transit batch you hold" required spellcheck="false" />
+            <datalist id="inTransitList"></datalist>
+          </label>
+          <label>Retailer
+            <select name="recipient" data-role-select="retailer" required></select>
+          </label>
+          <input name="customRecipient" placeholder="0x… other address" hidden spellcheck="false" />
+          <button class="btn btn-primary" type="submit">Transfer custody</button>
+          <p class="hint">A batch must be <strong>In Transit</strong> before it can be delivered.</p>
+        </form>
+      </div>
+    </section>
+
+    <!-- ============================== RETAILER (UC7) ============================== -->
+    <section class="panel" data-panel="retailer" hidden>
+      <div class="panel-head">
+        <div>
+          <span class="uc">UC7</span>
+          <h1>Retailer (Pharmacy)</h1>
+          <p class="muted">Confirm deliveries, then print a QR label so customers can verify the batch themselves.</p>
+        </div>
+      </div>
+      <div class="role-guard" data-guard="retailer"></div>
+      <div class="card">
+        <h2>Incoming deliveries</h2>
+        <div id="retailerIncoming"></div>
+      </div>
+      <div class="card">
+        <h2>On your shelves</h2>
+        <div id="retailerShelf"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer container">
+    <span>BICS 4336 / CSCI 4312 Blockchain &amp; Applications · IIUM · Group BloxChain</span>
+    <a href="verify.html" target="_blank" rel="noopener">Consumer verification portal (UC8)</a>
+  </footer>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <script type="module" src="js/dashboard.js"></script>
+</body>
+</html>

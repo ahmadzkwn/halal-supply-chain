@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Verify Halal Status · Halal Supply Chain</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 28 9v14l-12 7-12-7V9z' fill='%231f1d18'/%3E%3Cpath d='m10 16 4 4 8-8' stroke='%23f7c948' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body class="verify-page">
+  <header class="topbar">
+    <a class="brand" href="verify.html">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2 28 9v14l-12 7-12-7V9z" fill="#1f1d18"/><path d="m10 16 4 4 8-8" stroke="#f7c948" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span class="brand-text"><strong>Halal Supply Chain</strong><small>Consumer Verification Portal</small></span>
+    </a>
+    <div class="topbar-right">
+      <span id="networkPill" class="net-pill"><span class="dot"></span><span>Loading…</span></span>
+      <a class="btn btn-ghost-dark" href="index.html">Stakeholder login</a>
+    </div>
+  </header>
+
+  <main class="container narrow">
+    <section class="hero">
+      <span class="uc">UC8</span>
+      <h1>Is this product really Halal?</h1>
+      <p>Type the batch number printed on the bottle, or scan its QR code. The answer comes straight from the blockchain. No wallet or login needed, and nobody can edit it.</p>
+      <form id="searchForm" class="search" autocomplete="off">
+        <input id="batchInput" name="batch" placeholder="Batch ID, e.g. OMG-2026-001" aria-label="Batch ID" spellcheck="false" required />
+        <button class="btn btn-primary btn-lg" type="submit">Verify</button>
+      </form>
+      <div id="recentBatches" class="recent"></div>
+    </section>
+
+    <div id="banners" class="banners"></div>
+    <section id="result" aria-live="polite"></section>
+
+    <p id="proof" class="proof muted small"></p>
+  </main>
+
+  <!-- Printable shelf label (bonus: QR code) -->
+  <section id="printLabel" class="print-label" aria-hidden="true"></section>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <script type="module" src="js/verify.js"></script>
+</body>
+</html>

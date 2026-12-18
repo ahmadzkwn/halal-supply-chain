@@ -1,0 +1,9 @@
+node_modules/
+artifacts/
+cache/
+types/
+coverage/
+dist/
+.env
+.env.*
+ignition/deployments/chain-31337/

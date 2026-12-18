@@ -1,0 +1,42 @@
+{
+  "name": "halal-supply-chain-dapp",
+  "version": "1.0.0",
+  "description": "Halal Supply Chain Tracking dApp - Group BloxChain (BICS 4336 / CSCI 4312, IIUM)",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "compile": "hardhat compile",
+    "test": "hardhat test",
+    "node": "hardhat node",
+    "deploy:local": "hardhat run scripts/deploy.ts --network localhost",
+    "roles:local": "hardhat run scripts/register-demo-roles.ts --network localhost",
+    "deploy:sepolia": "hardhat run scripts/deploy.ts --network sepolia",
+    "frontend": "http-server frontend -p 3000 -c-1"
+  },
+  "overrides": {
+    "ws": "8.23.3"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-ethers": "^4.2.3",
+    "@nomicfoundation/hardhat-ethers-chai-matchers": "^3.0.14",
+    "@nomicfoundation/hardhat-ignition": "^3.1.11",
+    "@nomicfoundation/hardhat-ignition-ethers": "^3.1.6",
+    "@nomicfoundation/hardhat-keystore": "^3.1.3",
+    "@nomicfoundation/hardhat-mocha": "^4.0.2",
+    "@nomicfoundation/hardhat-network-helpers": "^3.0.12",
+    "@nomicfoundation/hardhat-toolbox-mocha-ethers": "^4.0.0",
+    "@nomicfoundation/hardhat-typechain": "^3.1.3",
+    "@nomicfoundation/hardhat-verify": "^3.1.6",
+    "@nomicfoundation/ignition-core": "^3.1.13",
+    "@types/chai": "^5.2.3",
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^26.6.12",
+    "chai": "^6.3.0",
+    "ethers": "^6.17.0",
+    "hardhat": "^3.25.0",
+    "http-server": "^14.1.1",
+    "mocha": "^12.0.3",
+    "qrcode-generator": "^2.0.4",
+    "typescript": "~5.9"
+  }
+}
