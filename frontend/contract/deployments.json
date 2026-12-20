@@ -1,1 +1,20 @@
-{}
+{
+  "31337": {
+    "network": "localhost",
+    "contractName": "HalalSupplyChain",
+    "address": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+    "deployBlock": 1,
+    "deployTxHash": "0x6c6daf26b63b12db2aefbe4a220e16ee0716617c47236af83c0ce01518e515cb",
+    "admin": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+    "deployedAt": "2026-12-19T05:56:45.638Z"
+  },
+  "11155111": {
+    "network": "sepolia",
+    "contractName": "HalalSupplyChain",
+    "address": "0x2E5C5C7A5e2bD91e7260414dff6A6741347F2643",
+    "deployBlock": 12367911,
+    "deployTxHash": "0x7729c9d0b2fd7138a26cb8691a9e69b7739135469fbfd9ec13eba40346517cf2",
+    "admin": "0x37ca1bb536d5e2776B4d2c13D0838Ffbd40D54f4",
+    "deployedAt": "2026-12-19T06:43:48.399Z"
+  }
+}
