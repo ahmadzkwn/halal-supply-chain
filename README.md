@@ -6,13 +6,13 @@ This project tracks Halal Omega-3 softgel batches across Producer → JAKIM → 
 
 | Layer (Phase-1 architecture) | In this project |
 |---|---|
-| Smart contract | `contracts/HalalSupplyChain.sol` (unchanged from Phase 1), compiled, tested and deployed with **Hardhat 3** |
+| Smart contract | `contracts/HalalSupplyChain.sol`: the Phase-1 contract plus role revocation, wallet removal, custody recovery and admin handover (section 4). Compiled, tested and deployed with **Hardhat 3** |
 | Web3 integration ("bridge library") | `frontend/js/chain.js` (ethers.js v6 + MetaMask) |
 | Front-end | `frontend/index.html` (stakeholder dashboard) and `frontend/verify.html` (consumer portal) |
 
 ```
-contracts/HalalSupplyChain.sol        the Phase-1 contract
-test/HalalSupplyChain.ts              Phase-1 Remix test plan, automated (17 tests)
+contracts/HalalSupplyChain.sol        the Phase-1 contract + role management (section 4)
+test/HalalSupplyChain.ts              Phase-1 Remix test plan automated, plus role-management tests (39 tests)
 scripts/deploy.ts                     deploys + exports ABI/address to the front-end
 scripts/register-demo-roles.ts        localhost only: registers Hardhat accounts #1-#4 as stakeholders
 hardhat.config.ts                     localhost + Sepolia networks, keystore secrets
@@ -111,7 +111,8 @@ Then open **http://localhost:3000**.
   - Without a wallet, the app uses `ethers.JsonRpcProvider` (consumer page and dashboard before connecting).
   - With MetaMask connected, it uses `ethers.BrowserProvider`.
   - Current state comes from `getBatch()` and the role mappings (`producers`, `halalAuthorities`, …).
-  - The **journey/audit trail** is rebuilt from the contract's events (`BatchCreated`, `BatchCertified`, `BatchTransferred`, `StatusUpdated`, `RoleAssigned`). They are read with `queryFilter` from the deploy block, in chunks (public RPCs limit the block range).
+  - The **journey/audit trail** is rebuilt from the contract's events (`BatchCreated`, `BatchCertified`, `BatchTransferred`, `StatusUpdated`, `CustodyReassigned`, plus the role events `RoleAssigned`, `RoleRevoked`, `AdminTransferStarted`, `AdminTransferCancelled`, `AdminTransferred`). They are read with `queryFilter` from the deploy block, in chunks (public RPCs limit the block range).
+  - The list of current stakeholders is rebuilt by replaying `RoleAssigned` and `RoleRevoked` in order, so a revoked wallet disappears from every recipient drop-down.
 - **Writes:**
   1. `signer = await browserProvider.getSigner()`, then e.g. `contract.certifyBatch(id, ref)`.
   2. ethers first *estimates gas*, which runs the contract's `require` checks. A transaction that would fail is stopped **before** MetaMask opens, showing the contract's own message (e.g. *"Access denied: Caller is not a registered Producer"*).
@@ -129,7 +130,34 @@ Security note: the UI never enforces access control itself. It warns the user, b
 
 ---
 
-## 4. Bonus features
+## 4. Managing stakeholders (System Admin)
+
+These are the only changes to the Phase-1 contract. Everything else (roles, lifecycle, validation, events) behaves as before.
+
+| Function | What it does |
+|---|---|
+| `revokeProducer` / `revokeHalalAuthority` / `revokeDistributor` / `revokeRetailer(addr)` | Takes one role away. The wallet can no longer act in that role, and nobody can send it batches. |
+| `removeStakeholder(addr)` | Revokes **every** role the wallet holds, in one transaction. |
+| `reassignCustody(batchId, newOwner)` | Moves a batch held by a wallet that lost its role to another registered stakeholder of the right role for the batch's stage. The status does not change. It only works once the holder has lost its role, so the admin cannot take batches from an active stakeholder. |
+| `transferAdmin(addr)` → `acceptAdmin()` | Two-step admin handover. The admin nominates a wallet; nothing changes until that wallet accepts. `cancelAdminTransfer()` withdraws the nomination. A typo cannot lock the contract. |
+
+Also:
+- Registering a role the address already holds is now rejected (`Address is already a registered …`).
+- `authorityRevokedAt(addr)` records when a Halal Authority was revoked. A revoked wallet cannot certify, so every certificate it issued came first. The consumer page therefore keeps showing those batches as **Halal certified**, with a note that the signing wallet has since been retired.
+
+In the dashboard's **System Admin** tab:
+- *Registered stakeholders* lists the current roles, with **×** to revoke one role and **Remove wallet** to revoke them all. You confirm first, and are warned when the wallet still holds batches.
+- *Batches needing a new holder* lists stranded batches, with a drop-down of eligible wallets and a **Reassign** button.
+- *Transfer System Admin* nominates a new admin. When the nominated wallet connects, it sees an **Accept admin role** banner.
+- *Role history* is the full on-chain audit trail of role and admin changes.
+
+The optimizer is enabled in `hardhat.config.ts`: without it the contract is over Ethereum's 24 KB code-size limit and cannot be deployed.
+
+> **The contract changed, so deploy it again** (`npm run deploy:local` / `npm run deploy:sepolia`). Batches on an older deployment stay there. If the dashboard is pointed at an older deployment, it shows an "Older contract version" banner and everything except the new admin features still works.
+
+---
+
+## 5. Bonus features
 
 **We implement both bonus features.**
 
@@ -140,13 +168,13 @@ Security note: the UI never enforces access control itself. It warns the user, b
 - **Off-chain certificate storage on IPFS:**
   - JAKIM can attach the scanned certificate (PDF/image) when certifying. It is uploaded to IPFS through **Pinata**, or JAKIM can paste a CID uploaded elsewhere.
   - The CID is a hash of the file's content, so it proves the document has not been swapped.
-  - It is stored on-chain inside `halalCertRef` as `JAKIM-MS1500-2026-0881 | ipfs://<CID>`, so **the contract did not need to change**.
+  - It is stored on-chain inside `halalCertRef` as `JAKIM-MS1500-2026-0881 | ipfs://<CID>`, so **the contract did not need to change for this feature**.
   - The consumer page shows a *View certificate (IPFS)* link.
   - The Pinata JWT is typed into the browser and kept in that browser's `localStorage` only, never in the code or on GitHub. Create one at pinata.cloud → API Keys with `pinFileToIPFS` permission.
 
 ---
 
-## 5. Screenshots (`screenshots/`)
+## 6. Screenshots (`screenshots/`)
 
 | # | Screen |
 |---|---|
@@ -164,11 +192,11 @@ Security note: the UI never enforces access control itself. It warns the user, b
 | 21 | Printable QR shelf label (bonus) |
 | 22 | Consumer page on a phone |
 
-The screenshots were taken on the local Hardhat chain. MetaMask pop-ups are not shown; add your own MetaMask and Sepolia/Etherscan screenshots for the report.
+The screenshots were taken on the local Hardhat chain, before the stakeholder-management features (section 4) were added, so screenshot 02 shows the older System Admin tab. MetaMask pop-ups are not shown; add your own MetaMask and Sepolia/Etherscan screenshots for the report.
 
 ---
 
-## 6. Troubleshooting
+## 7. Troubleshooting
 
 | Problem | Fix |
 |---|---|
@@ -176,4 +204,5 @@ The screenshots were taken on the local Hardhat chain. MetaMask pop-ups are not 
 | "No contract at 0x… on the local node" | The Hardhat node was restarted. Deploy again. |
 | "MetaMask is out of sync" / nonce too high | MetaMask → Settings → Advanced → Clear activity tab data. |
 | Page is blank, or modules fail to load | Open it through `npm run frontend` (http://localhost:3000), not by double-clicking the HTML file. |
+| "Older contract version" banner | The deployment predates role revocation. Run `npm run deploy:sepolia` (or `deploy:local`) again. |
 | Consumer page slow on Sepolia | Put your own Infura/Alchemy URL in `frontend/js/config.js` → `networks[11155111].rpcUrl`. |

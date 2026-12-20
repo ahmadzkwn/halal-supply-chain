@@ -9,6 +9,7 @@ import {
   SupplyChainData,
   addressUrl,
   assertContractReachable,
+  certifierStatus,
   explainError,
   fetchBatch,
   loadContractInfo,
@@ -138,9 +139,9 @@ async function verify(input) {
       state.current = null;
       renderNotFound(query);
     } else {
-      const certifierValid = batch.isCertified ? await state.data.contract.halalAuthorities(batch.certifiedBy) : false;
+      const certifier = batch.isCertified ? await certifierStatus(state.data.contract, batch.certifiedBy) : null;
       state.current = batch;
-      renderBatch(batch, certifierValid);
+      renderBatch(batch, certifier);
     }
     renderProof();
   } catch (err) {
@@ -164,9 +165,29 @@ function renderNotFound(query) {
     </div>`;
 }
 
-function verdictFor(b, certifierValid) {
+/**
+ * Was the certificate issued by a recognised Halal Authority?
+ *  - "current": the certifying wallet is still a registered Halal Authority.
+ *  - "retired": its role was revoked AFTER it certified this batch. The contract only lets
+ *    registered authorities certify, so the certificate was valid when issued and still is.
+ *  - "unknown": neither (should not happen with this contract; kept as a safety net).
+ */
+function certifierState(certifier, certEvent) {
+  if (!certifier) return "unknown";
+  if (certifier.current) return "current";
+  const certifiedAt = certEvent?.timestamp ?? 0;
+  if (certifier.revokedAt > 0 && certifiedAt <= certifier.revokedAt) return "retired";
+  return "unknown";
+}
+
+function verdictFor(b, certifier, certEvent) {
   const expired = isExpired(b.expiryDate);
   const { ref } = parseCertRef(b.halalCertRef);
+  const who = certifierState(certifier, certEvent);
+  const retiredNote =
+    who === "retired"
+      ? ` The JAKIM wallet that signed it was retired on ${esc(fmtTime(certifier.revokedAt))}, after this certificate was issued, so the certificate remains valid.`
+      : "";
   if (!b.isCertified) {
     return {
       cls: "verdict-warn",
@@ -176,7 +197,7 @@ function verdictFor(b, certifierValid) {
       text: "This batch is registered by its producer but JAKIM has not certified it. Do not treat it as halal until it is certified.",
     };
   }
-  if (!certifierValid) {
+  if (who === "unknown") {
     return {
       cls: "verdict-bad",
       ic: "alert",
@@ -191,7 +212,7 @@ function verdictFor(b, certifierValid) {
       ic: "alert",
       kicker: "Halal certified · expired",
       title: `Halal certified, but expired on ${fmtDate(b.expiryDate)}`,
-      text: `Certificate ${esc(ref)} is genuine, but this batch is past its expiry date and should not be sold.`,
+      text: `Certificate ${esc(ref)} is genuine, but this batch is past its expiry date and should not be sold.${retiredNote}`,
       rawText: true,
     };
   }
@@ -200,16 +221,19 @@ function verdictFor(b, certifierValid) {
     ic: "shield",
     kicker: "Verified on the blockchain",
     title: "Halal certified",
-    text: `Certified by JAKIM, a registered Halal Authority. Certificate reference <strong>${esc(ref)}</strong>.`,
+    text:
+      who === "retired"
+        ? `Certified by JAKIM while the signing wallet was a registered Halal Authority. Certificate reference <strong>${esc(ref)}</strong>.${retiredNote}`
+        : `Certified by JAKIM, a registered Halal Authority. Certificate reference <strong>${esc(ref)}</strong>.`,
     rawText: true,
   };
 }
 
-function renderBatch(b, certifierValid) {
-  const v = verdictFor(b, certifierValid);
+function renderBatch(b, certifier) {
   const { ref, cid } = parseCertRef(b.halalCertRef);
   const history = state.data.historyOf(b.batchId);
   const certEvent = history.find((e) => e.name === "BatchCertified");
+  const v = verdictFor(b, certifier, certEvent);
 
   $("#result").innerHTML = `
     <div class="verdict ${v.cls}">
@@ -236,7 +260,11 @@ function renderBatch(b, certifierValid) {
         <h3>${icon("shield")} Halal certificate</h3>
         <dl class="kv">
           <dt>Reference</dt><dd>${b.isCertified ? `<code>${esc(ref)}</code>` : '<span class="muted">Not certified yet</span>'}</dd>
-          <dt>Certified by</dt><dd>${b.isCertified ? addressHtml(b.certifiedBy, ctx()) : "—"}</dd>
+          <dt>Certified by</dt><dd>${b.isCertified ? addressHtml(b.certifiedBy, ctx()) : "—"}${
+            certifierState(certifier, certEvent) === "retired"
+              ? ` <span class="chip chip-pending" title="This wallet's Halal Authority role was revoked after it issued this certificate">Wallet retired ${esc(fmtTime(certifier.revokedAt))}</span>`
+              : ""
+          }</dd>
           <dt>Certified on</dt><dd>${certEvent ? fmtTime(certEvent.timestamp) : "—"}</dd>
           ${
             cid

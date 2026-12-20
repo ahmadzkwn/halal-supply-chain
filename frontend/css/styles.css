@@ -116,6 +116,8 @@ code { font-family: var(--mono); font-size: 0.86em; }
 .btn-ghost-dark { background: transparent; color: var(--ink); border-color: rgba(31, 29, 24, 0.25); }
 .btn-ghost-dark:hover { background: rgba(255, 255, 255, 0.5); color: var(--ink); }
 .btn-sm { padding: 6px 11px; font-size: 0.84rem; border-radius: 8px; }
+.btn-danger { background: #fff; color: var(--bad); border-color: var(--bad-line); }
+.btn-danger:hover:not(:disabled) { background: var(--bad-bg); border-color: var(--bad); color: var(--bad); }
 .btn-lg { padding: 13px 24px; font-size: 1rem; }
 .icon-btn {
   display: inline-flex; padding: 4px; border: 0; border-radius: 6px; background: transparent;
@@ -279,6 +281,16 @@ button.role-tag { cursor: pointer; padding: 4px 10px; font-size: 0.8rem; }
 .role-authority { background: var(--ok-bg); border-color: var(--ok-line); color: var(--ok); }
 .role-distributor { background: #fff7e6; border-color: #f7d59a; color: #8a4b00; }
 .role-retailer { background: var(--info-bg); border-color: var(--info-line); color: var(--info); }
+/* role tag with an inline revoke (x) button - System Admin stakeholder table */
+.role-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.role-chip { display: inline-flex; align-items: center; gap: 1px; }
+.role-chip .icon-btn { padding: 2px; color: var(--bad); }
+.role-chip .icon-btn:hover:not(:disabled) { background: var(--bad-bg); color: var(--bad); }
+.role-chip .icon-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.role-chip .icon-btn .icon { width: 14px; height: 14px; }
+.cell-select { min-width: 190px; padding: 6px 10px; font-size: 0.85rem; }
+.reassign-cell { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pending-admin { display: flex; flex-direction: column; gap: 8px; }
 .you-tag { font-size: 0.7rem; font-weight: 700; color: var(--yellow-700); text-transform: uppercase; }
 
 /* ---------- activity & queue ---------- */

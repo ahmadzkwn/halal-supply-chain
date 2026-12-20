@@ -7,20 +7,31 @@ pragma solidity ^0.8.20;
  * @notice Tracks Halal Omega-3 softgel supplement batches across a 4-tier supply chain
  *         (Producer -> JAKIM Halal Authority -> Distributor -> Retailer) with role-based
  *         access control, strict lifecycle validation, and tamper-proof event logging.
+ *         The System Admin can also revoke roles, remove a stakeholder wallet entirely,
+ *         reassign custody of batches stranded with a removed wallet, and hand the admin
+ *         role to another wallet (two-step: propose, then the new wallet accepts).
  */
 contract HalalSupplyChain {
     // =========================================================================
     // 1. STAKEHOLDER ROLES & ACCESS CONTROL
     // =========================================================================
 
-    /// @notice System Admin (contract deployer) authorized to register stakeholder roles
+    /// @notice System Admin (initially the contract deployer) authorized to manage stakeholder roles
     address public admin;
+
+    /// @notice Wallet nominated to become System Admin; it must call acceptAdmin() to take over
+    address public pendingAdmin;
 
     /// @notice Role mappings for authorized supply chain participants
     mapping(address => bool) public producers;
     mapping(address => bool) public halalAuthorities;
     mapping(address => bool) public distributors;
     mapping(address => bool) public retailers;
+
+    /// @notice Block timestamp of the most recent revocation of a Halal Authority (0 = never revoked).
+    /// @dev A revoked wallet can no longer certify, so every certificate it issued predates this time
+    ///      and stays valid. Verifiers use this to tell a retired JAKIM wallet from an unknown one.
+    mapping(address => uint256) public authorityRevokedAt;
 
     /// @dev Restricts function execution to the System Admin
     modifier onlyAdmin() {
@@ -91,6 +102,22 @@ contract HalalSupplyChain {
 
     event RoleAssigned(string role, address indexed account);
 
+    event RoleRevoked(string role, address indexed account);
+
+    event AdminTransferStarted(address indexed currentAdmin, address indexed pendingAdmin);
+
+    event AdminTransferCancelled(address indexed currentAdmin, address indexed cancelledAdmin);
+
+    event AdminTransferred(address indexed previousAdmin, address indexed newAdmin);
+
+    event CustodyReassigned(
+        string batchId,
+        address indexed from,
+        address indexed to,
+        address indexed admin,
+        uint256 timestamp
+    );
+
     event BatchCreated(
         string batchId,
         string productName,
@@ -127,6 +154,7 @@ contract HalalSupplyChain {
     /// @notice Sets the contract deployer as the System Admin
     constructor() {
         admin = msg.sender;
+        emit AdminTransferred(address(0), msg.sender);
     }
 
     // =========================================================================
@@ -136,6 +164,7 @@ contract HalalSupplyChain {
     /// @notice Registers an Ethereum address as an authorized Producer
     function registerProducer(address _addr) external onlyAdmin {
         require(_addr != address(0), "Invalid address: Zero address not allowed");
+        require(!producers[_addr], "Validation error: Address is already a registered Producer");
         producers[_addr] = true;
         emit RoleAssigned("Producer", _addr);
     }
@@ -143,6 +172,7 @@ contract HalalSupplyChain {
     /// @notice Registers an Ethereum address as an authorized Halal Authority (JAKIM)
     function registerHalalAuthority(address _addr) external onlyAdmin {
         require(_addr != address(0), "Invalid address: Zero address not allowed");
+        require(!halalAuthorities[_addr], "Validation error: Address is already a registered Halal Authority");
         halalAuthorities[_addr] = true;
         emit RoleAssigned("HalalAuthority", _addr);
     }
@@ -150,6 +180,7 @@ contract HalalSupplyChain {
     /// @notice Registers an Ethereum address as an authorized Distributor
     function registerDistributor(address _addr) external onlyAdmin {
         require(_addr != address(0), "Invalid address: Zero address not allowed");
+        require(!distributors[_addr], "Validation error: Address is already a registered Distributor");
         distributors[_addr] = true;
         emit RoleAssigned("Distributor", _addr);
     }
@@ -157,8 +188,142 @@ contract HalalSupplyChain {
     /// @notice Registers an Ethereum address as an authorized Retailer
     function registerRetailer(address _addr) external onlyAdmin {
         require(_addr != address(0), "Invalid address: Zero address not allowed");
+        require(!retailers[_addr], "Validation error: Address is already a registered Retailer");
         retailers[_addr] = true;
         emit RoleAssigned("Retailer", _addr);
+    }
+
+    // =========================================================================
+    // 5b. ROLE REVOCATION & WALLET REMOVAL (UC1 - SYSTEM ADMIN)
+    // =========================================================================
+
+    /// @notice Revokes the Producer role from an address
+    function revokeProducer(address _addr) external onlyAdmin {
+        require(producers[_addr], "Validation error: Address is not a registered Producer");
+        _revokeProducer(_addr);
+    }
+
+    /// @notice Revokes the Halal Authority role from an address; certificates it already issued stay valid
+    function revokeHalalAuthority(address _addr) external onlyAdmin {
+        require(halalAuthorities[_addr], "Validation error: Address is not a registered Halal Authority");
+        _revokeHalalAuthority(_addr);
+    }
+
+    /// @notice Revokes the Distributor role from an address
+    function revokeDistributor(address _addr) external onlyAdmin {
+        require(distributors[_addr], "Validation error: Address is not a registered Distributor");
+        _revokeDistributor(_addr);
+    }
+
+    /// @notice Revokes the Retailer role from an address
+    function revokeRetailer(address _addr) external onlyAdmin {
+        require(retailers[_addr], "Validation error: Address is not a registered Retailer");
+        _revokeRetailer(_addr);
+    }
+
+    /**
+     * @notice Removes a stakeholder wallet entirely by revoking every role it holds.
+     * @dev Batches the wallet still holds keep it as currentOwner; use reassignCustody() to move them.
+     */
+    function removeStakeholder(address _addr) external onlyAdmin {
+        require(
+            producers[_addr] || halalAuthorities[_addr] || distributors[_addr] || retailers[_addr],
+            "Validation error: Address holds no stakeholder role"
+        );
+        if (producers[_addr]) _revokeProducer(_addr);
+        if (halalAuthorities[_addr]) _revokeHalalAuthority(_addr);
+        if (distributors[_addr]) _revokeDistributor(_addr);
+        if (retailers[_addr]) _revokeRetailer(_addr);
+    }
+
+    function _revokeProducer(address _addr) private {
+        producers[_addr] = false;
+        emit RoleRevoked("Producer", _addr);
+    }
+
+    function _revokeHalalAuthority(address _addr) private {
+        halalAuthorities[_addr] = false;
+        authorityRevokedAt[_addr] = block.timestamp;
+        emit RoleRevoked("HalalAuthority", _addr);
+    }
+
+    function _revokeDistributor(address _addr) private {
+        distributors[_addr] = false;
+        emit RoleRevoked("Distributor", _addr);
+    }
+
+    function _revokeRetailer(address _addr) private {
+        retailers[_addr] = false;
+        emit RoleRevoked("Retailer", _addr);
+    }
+
+    // =========================================================================
+    // 5c. CUSTODY RECOVERY (UC1 - SYSTEM ADMIN)
+    // =========================================================================
+
+    /**
+     * @notice Moves a batch stranded with a wallet that lost its role to another registered stakeholder.
+     * @dev Only allowed once the current holder no longer holds the role its lifecycle stage needs,
+     *      so the admin cannot take custody away from an active stakeholder. The status does not change.
+     * @param _batchId Target batch identifier
+     * @param _newOwner Registered Producer / Distributor / Retailer (matching the batch's stage)
+     */
+    function reassignCustody(string calldata _batchId, address _newOwner) external onlyAdmin {
+        require(batches[_batchId].exists, "Validation error: Batch does not exist");
+        Batch storage batch = batches[_batchId];
+        mapping(address => bool) storage stageRole = _custodyRole(batch.status);
+        require(
+            !stageRole[batch.currentOwner],
+            "Authorization error: Current holder still holds the role for this stage"
+        );
+        require(
+            _newOwner != address(0) && stageRole[_newOwner],
+            "Validation error: New holder does not hold the role for this stage"
+        );
+
+        address previousOwner = batch.currentOwner;
+        batch.currentOwner = _newOwner;
+
+        emit CustodyReassigned(_batchId, previousOwner, _newOwner, msg.sender, block.timestamp);
+    }
+
+    /// @dev Role that must hold custody at each lifecycle stage
+    function _custodyRole(BatchStatus _status) private view returns (mapping(address => bool) storage) {
+        if (_status == BatchStatus.Created || _status == BatchStatus.Certified) return producers;
+        if (_status == BatchStatus.TransferredToDistributor || _status == BatchStatus.InTransit) return distributors;
+        return retailers;
+    }
+
+    // =========================================================================
+    // 5d. ADMIN HANDOVER (TWO-STEP)
+    // =========================================================================
+
+    /**
+     * @notice Step 1: nominates a new System Admin. Nothing changes until that wallet calls acceptAdmin(),
+     *         so a mistyped address cannot lock the contract. Calling again replaces the nominee.
+     */
+    function transferAdmin(address _newAdmin) external onlyAdmin {
+        require(_newAdmin != address(0), "Invalid address: Zero address not allowed");
+        require(_newAdmin != admin, "Validation error: Address is already the System Admin");
+        pendingAdmin = _newAdmin;
+        emit AdminTransferStarted(admin, _newAdmin);
+    }
+
+    /// @notice Withdraws a pending admin nomination
+    function cancelAdminTransfer() external onlyAdmin {
+        require(pendingAdmin != address(0), "Validation error: No admin transfer is pending");
+        address cancelled = pendingAdmin;
+        pendingAdmin = address(0);
+        emit AdminTransferCancelled(admin, cancelled);
+    }
+
+    /// @notice Step 2: the nominated wallet accepts and becomes System Admin; the previous admin loses access
+    function acceptAdmin() external {
+        require(msg.sender == pendingAdmin, "Access denied: Caller is not the pending System Admin");
+        address previous = admin;
+        admin = msg.sender;
+        pendingAdmin = address(0);
+        emit AdminTransferred(previous, msg.sender);
     }
 
     // =========================================================================

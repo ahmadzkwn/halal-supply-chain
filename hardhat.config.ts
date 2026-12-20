@@ -19,8 +19,13 @@ export default defineConfig({
   plugins: [hardhatToolboxMochaEthersPlugin],
   solidity: {
     profiles: {
+      // The optimizer keeps the contract under Ethereum's 24 KB code-size limit (EIP-170).
+      // Without it, the full contract (with role revocation and admin handover) cannot be deployed.
       default: {
         version: "0.8.28",
+        settings: {
+          optimizer: { enabled: true, runs: 200 },
+        },
       },
       production: {
         version: "0.8.28",

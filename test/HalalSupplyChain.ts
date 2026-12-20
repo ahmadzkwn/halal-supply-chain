@@ -75,6 +75,30 @@ describe("HalalSupplyChain", function () {
         "Invalid address: Zero address not allowed",
       );
     });
+
+    it("rejects registering an address that already holds the role", async function () {
+      const { supplyChain, producer, authority, distributor, retailer } =
+        await networkHelpers.loadFixture(deployWithRolesFixture);
+      await expect(supplyChain.registerProducer(producer.address)).to.be.revertedWith(
+        "Validation error: Address is already a registered Producer",
+      );
+      await expect(supplyChain.registerHalalAuthority(authority.address)).to.be.revertedWith(
+        "Validation error: Address is already a registered Halal Authority",
+      );
+      await expect(supplyChain.registerDistributor(distributor.address)).to.be.revertedWith(
+        "Validation error: Address is already a registered Distributor",
+      );
+      await expect(supplyChain.registerRetailer(retailer.address)).to.be.revertedWith(
+        "Validation error: Address is already a registered Retailer",
+      );
+    });
+
+    it("lets one address hold several roles", async function () {
+      const { supplyChain, producer } = await networkHelpers.loadFixture(deployWithRolesFixture);
+      await supplyChain.registerRetailer(producer.address);
+      expect(await supplyChain.producers(producer.address)).to.equal(true);
+      expect(await supplyChain.retailers(producer.address)).to.equal(true);
+    });
   });
 
   describe("Test 1: complete supply-chain lifecycle (good-day case)", function () {
@@ -250,6 +274,273 @@ describe("HalalSupplyChain", function () {
       await expect(supplyChain.getBatch("OMG-9999")).to.be.revertedWith(
         "Validation error: Batch does not exist",
       );
+    });
+  });
+
+  describe("Test 4: revoking roles and removing wallets", function () {
+    it("revokes each role, emits RoleRevoked and clears the mapping", async function () {
+      const { supplyChain, producer, authority, distributor, retailer } =
+        await networkHelpers.loadFixture(deployWithRolesFixture);
+
+      await expect(supplyChain.revokeProducer(producer.address))
+        .to.emit(supplyChain, "RoleRevoked")
+        .withArgs("Producer", producer.address);
+      await expect(supplyChain.revokeHalalAuthority(authority.address))
+        .to.emit(supplyChain, "RoleRevoked")
+        .withArgs("HalalAuthority", authority.address);
+      await expect(supplyChain.revokeDistributor(distributor.address))
+        .to.emit(supplyChain, "RoleRevoked")
+        .withArgs("Distributor", distributor.address);
+      await expect(supplyChain.revokeRetailer(retailer.address))
+        .to.emit(supplyChain, "RoleRevoked")
+        .withArgs("Retailer", retailer.address);
+
+      expect(await supplyChain.producers(producer.address)).to.equal(false);
+      expect(await supplyChain.halalAuthorities(authority.address)).to.equal(false);
+      expect(await supplyChain.distributors(distributor.address)).to.equal(false);
+      expect(await supplyChain.retailers(retailer.address)).to.equal(false);
+    });
+
+    it("a revoked wallet is rejected by the contract", async function () {
+      const { supplyChain, producer, authority } =
+        await networkHelpers.loadFixture(createdBatchFixture);
+      await supplyChain.revokeProducer(producer.address);
+      await supplyChain.revokeHalalAuthority(authority.address);
+
+      await expect(
+        supplyChain.connect(producer).createBatch("OMG-X", PRODUCT, "2026-12-01", "2028-12-01"),
+      ).to.be.revertedWith("Access denied: Caller is not a registered Producer");
+      await expect(supplyChain.connect(authority).certifyBatch(BATCH, CERT)).to.be.revertedWith(
+        "Access denied: Caller is not a registered Halal Authority",
+      );
+    });
+
+    it("a revoked Distributor can no longer receive batches", async function () {
+      const { supplyChain, producer, distributor } =
+        await networkHelpers.loadFixture(certifiedBatchFixture);
+      await supplyChain.revokeDistributor(distributor.address);
+      await expect(
+        supplyChain.connect(producer).transferToDistributor(BATCH, distributor.address),
+      ).to.be.revertedWith("Validation error: Recipient is not a registered Distributor");
+    });
+
+    it("rejects revoking a role the address does not hold", async function () {
+      const { supplyChain, stranger, producer } =
+        await networkHelpers.loadFixture(deployWithRolesFixture);
+      await expect(supplyChain.revokeProducer(stranger.address)).to.be.revertedWith(
+        "Validation error: Address is not a registered Producer",
+      );
+      await expect(supplyChain.revokeRetailer(producer.address)).to.be.revertedWith(
+        "Validation error: Address is not a registered Retailer",
+      );
+    });
+
+    it("only the System Admin can revoke or remove", async function () {
+      const { supplyChain, stranger, producer } =
+        await networkHelpers.loadFixture(deployWithRolesFixture);
+      await expect(
+        supplyChain.connect(stranger).revokeProducer(producer.address),
+      ).to.be.revertedWith("Access denied: Caller is not System Admin");
+      await expect(
+        supplyChain.connect(producer).removeStakeholder(producer.address),
+      ).to.be.revertedWith("Access denied: Caller is not System Admin");
+    });
+
+    it("a revoked address can be registered again", async function () {
+      const { supplyChain, producer } = await networkHelpers.loadFixture(deployWithRolesFixture);
+      await supplyChain.revokeProducer(producer.address);
+      await expect(supplyChain.registerProducer(producer.address))
+        .to.emit(supplyChain, "RoleAssigned")
+        .withArgs("Producer", producer.address);
+      await supplyChain.connect(producer).createBatch("OMG-X", PRODUCT, "2026-12-01", "2028-12-01");
+    });
+
+    it("removeStakeholder revokes every role the wallet holds", async function () {
+      const { supplyChain, producer } = await networkHelpers.loadFixture(deployWithRolesFixture);
+      await supplyChain.registerDistributor(producer.address);
+
+      const tx = supplyChain.removeStakeholder(producer.address);
+      await expect(tx).to.emit(supplyChain, "RoleRevoked").withArgs("Producer", producer.address);
+      await expect(tx).to.emit(supplyChain, "RoleRevoked").withArgs("Distributor", producer.address);
+      expect(await supplyChain.producers(producer.address)).to.equal(false);
+      expect(await supplyChain.distributors(producer.address)).to.equal(false);
+    });
+
+    it("removeStakeholder rejects an address with no role", async function () {
+      const { supplyChain, stranger } = await networkHelpers.loadFixture(deployWithRolesFixture);
+      await expect(supplyChain.removeStakeholder(stranger.address)).to.be.revertedWith(
+        "Validation error: Address holds no stakeholder role",
+      );
+    });
+
+    it("records when a Halal Authority was revoked; its certificates remain on record", async function () {
+      const { supplyChain, authority } = await networkHelpers.loadFixture(certifiedBatchFixture);
+      expect(await supplyChain.authorityRevokedAt(authority.address)).to.equal(0n);
+
+      await supplyChain.revokeHalalAuthority(authority.address);
+      const revokedAt = await supplyChain.authorityRevokedAt(authority.address);
+      expect(revokedAt).to.equal(BigInt(await networkHelpers.time.latest()));
+
+      const batch = await supplyChain.getBatch(BATCH);
+      expect(batch.isCertified).to.equal(true);
+      expect(batch.certifiedBy).to.equal(authority.address);
+      expect(batch.halalCertRef).to.equal(CERT);
+    });
+  });
+
+  describe("Test 5: reassigning custody of stranded batches", function () {
+    async function withDistributorFixture() {
+      const f = await certifiedBatchFixture();
+      await f.supplyChain.connect(f.producer).transferToDistributor(BATCH, f.distributor.address);
+      return f;
+    }
+
+    it("cannot take a batch away from a holder that still has its role", async function () {
+      const { supplyChain, admin, stranger } =
+        await networkHelpers.loadFixture(withDistributorFixture);
+      await supplyChain.registerDistributor(stranger.address);
+      await expect(
+        supplyChain.connect(admin).reassignCustody(BATCH, stranger.address),
+      ).to.be.revertedWith("Authorization error: Current holder still holds the role for this stage");
+    });
+
+    it("moves a batch from a removed Distributor to another one, who carries on", async function () {
+      const { supplyChain, admin, distributor, retailer, stranger } =
+        await networkHelpers.loadFixture(withDistributorFixture);
+      await supplyChain.registerDistributor(stranger.address);
+      await supplyChain.removeStakeholder(distributor.address);
+
+      await expect(supplyChain.reassignCustody(BATCH, stranger.address))
+        .to.emit(supplyChain, "CustodyReassigned")
+        .withArgs(BATCH, distributor.address, stranger.address, admin.address, (t: bigint) => t > 0n);
+
+      const batch = await supplyChain.getBatch(BATCH);
+      expect(batch.currentOwner).to.equal(stranger.address);
+      expect(batch.status).to.equal(Status.TransferredToDistributor);
+
+      await supplyChain.connect(stranger).updateStatusInTransit(BATCH);
+      await supplyChain.connect(stranger).transferToRetailer(BATCH, retailer.address);
+      expect((await supplyChain.getBatch(BATCH)).currentOwner).to.equal(retailer.address);
+    });
+
+    it("the new holder must hold the role for the batch's stage", async function () {
+      const { supplyChain, distributor, retailer, producer2 } =
+        await networkHelpers.loadFixture(withDistributorFixture);
+      await supplyChain.revokeDistributor(distributor.address);
+      await expect(supplyChain.reassignCustody(BATCH, retailer.address)).to.be.revertedWith(
+        "Validation error: New holder does not hold the role for this stage",
+      );
+      await expect(supplyChain.reassignCustody(BATCH, producer2.address)).to.be.revertedWith(
+        "Validation error: New holder does not hold the role for this stage",
+      );
+    });
+
+    it("moves a batch from a removed Producer to another Producer", async function () {
+      const { supplyChain, producer, producer2, distributor } =
+        await networkHelpers.loadFixture(certifiedBatchFixture);
+      await supplyChain.revokeProducer(producer.address);
+      await supplyChain.reassignCustody(BATCH, producer2.address);
+
+      await supplyChain.connect(producer2).transferToDistributor(BATCH, distributor.address);
+      const batch = await supplyChain.getBatch(BATCH);
+      expect(batch.producer).to.equal(producer.address); // provenance is kept
+      expect(batch.currentOwner).to.equal(distributor.address);
+    });
+
+    it("only the System Admin can reassign custody", async function () {
+      const { supplyChain, distributor, stranger } =
+        await networkHelpers.loadFixture(withDistributorFixture);
+      await supplyChain.revokeDistributor(distributor.address);
+      await expect(
+        supplyChain.connect(stranger).reassignCustody(BATCH, stranger.address),
+      ).to.be.revertedWith("Access denied: Caller is not System Admin");
+    });
+
+    it("rejects an unknown batch", async function () {
+      const { supplyChain, producer } = await networkHelpers.loadFixture(deployWithRolesFixture);
+      await expect(supplyChain.reassignCustody("OMG-9999", producer.address)).to.be.revertedWith(
+        "Validation error: Batch does not exist",
+      );
+    });
+  });
+
+  describe("Test 6: two-step System Admin handover", function () {
+    it("nominates, then the nominee accepts and takes over", async function () {
+      const { supplyChain, admin, stranger } =
+        await networkHelpers.loadFixture(deployWithRolesFixture);
+
+      await expect(supplyChain.transferAdmin(stranger.address))
+        .to.emit(supplyChain, "AdminTransferStarted")
+        .withArgs(admin.address, stranger.address);
+      expect(await supplyChain.pendingAdmin()).to.equal(stranger.address);
+      expect(await supplyChain.admin()).to.equal(admin.address); // nothing changes yet
+
+      await expect(supplyChain.connect(stranger).acceptAdmin())
+        .to.emit(supplyChain, "AdminTransferred")
+        .withArgs(admin.address, stranger.address);
+      expect(await supplyChain.admin()).to.equal(stranger.address);
+      expect(await supplyChain.pendingAdmin()).to.equal(ethers.ZeroAddress);
+    });
+
+    it("the old admin loses access and the new admin can manage roles", async function () {
+      const { supplyChain, admin, stranger, producer } =
+        await networkHelpers.loadFixture(deployWithRolesFixture);
+      await supplyChain.transferAdmin(stranger.address);
+      await supplyChain.connect(stranger).acceptAdmin();
+
+      await expect(
+        supplyChain.connect(admin).registerRetailer(admin.address),
+      ).to.be.revertedWith("Access denied: Caller is not System Admin");
+      await supplyChain.connect(stranger).revokeProducer(producer.address);
+      expect(await supplyChain.producers(producer.address)).to.equal(false);
+    });
+
+    it("only the nominated wallet can accept", async function () {
+      const { supplyChain, stranger, producer } =
+        await networkHelpers.loadFixture(deployWithRolesFixture);
+      await expect(supplyChain.connect(stranger).acceptAdmin()).to.be.revertedWith(
+        "Access denied: Caller is not the pending System Admin",
+      );
+      await supplyChain.transferAdmin(stranger.address);
+      await expect(supplyChain.connect(producer).acceptAdmin()).to.be.revertedWith(
+        "Access denied: Caller is not the pending System Admin",
+      );
+    });
+
+    it("a new nomination replaces the old one, and a nomination can be cancelled", async function () {
+      const { supplyChain, admin, stranger, producer } =
+        await networkHelpers.loadFixture(deployWithRolesFixture);
+      await supplyChain.transferAdmin(stranger.address);
+      await supplyChain.transferAdmin(producer.address);
+      expect(await supplyChain.pendingAdmin()).to.equal(producer.address);
+
+      await expect(supplyChain.cancelAdminTransfer())
+        .to.emit(supplyChain, "AdminTransferCancelled")
+        .withArgs(admin.address, producer.address);
+      expect(await supplyChain.pendingAdmin()).to.equal(ethers.ZeroAddress);
+      await expect(supplyChain.connect(producer).acceptAdmin()).to.be.revertedWith(
+        "Access denied: Caller is not the pending System Admin",
+      );
+      await expect(supplyChain.cancelAdminTransfer()).to.be.revertedWith(
+        "Validation error: No admin transfer is pending",
+      );
+    });
+
+    it("rejects the zero address, the current admin and non-admin callers", async function () {
+      const { supplyChain, admin, stranger } =
+        await networkHelpers.loadFixture(deployWithRolesFixture);
+      await expect(supplyChain.transferAdmin(ethers.ZeroAddress)).to.be.revertedWith(
+        "Invalid address: Zero address not allowed",
+      );
+      await expect(supplyChain.transferAdmin(admin.address)).to.be.revertedWith(
+        "Validation error: Address is already the System Admin",
+      );
+      await expect(
+        supplyChain.connect(stranger).transferAdmin(stranger.address),
+      ).to.be.revertedWith("Access denied: Caller is not System Admin");
+      await expect(
+        supplyChain.connect(stranger).cancelAdminTransfer(),
+      ).to.be.revertedWith("Access denied: Caller is not System Admin");
     });
   });
 });

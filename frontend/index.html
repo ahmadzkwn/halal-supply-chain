@@ -68,7 +68,7 @@
         <div>
           <span class="uc">UC1</span>
           <h1>System Admin</h1>
-          <p class="muted">The contract deployer registers wallet addresses for each stakeholder role.</p>
+          <p class="muted">The System Admin registers and removes stakeholder wallets, recovers batches left with a removed wallet, and can hand the admin role to another wallet.</p>
         </div>
       </div>
       <div class="role-guard" data-guard="admin"></div>
@@ -87,7 +87,7 @@
             <input name="address" placeholder="0x…" required spellcheck="false" />
           </label>
           <button class="btn btn-primary" type="submit">Register role</button>
-          <p class="hint">Roles cannot be removed in this version of the contract, so double-check the address.</p>
+          <p class="hint">A role can be revoked later from the table below. Every change stays in the on-chain role history.</p>
         </form>
         <form id="lookupForm" class="card form" autocomplete="off">
           <h2>Check an address</h2>
@@ -100,7 +100,28 @@
       </div>
       <div class="card">
         <h2>Registered stakeholders</h2>
+        <p class="muted small">Use <strong>×</strong> to revoke one role, or <strong>Remove wallet</strong> to revoke every role the wallet holds. A revoked wallet can no longer act, and nobody can send it batches.</p>
         <div id="stakeholderTable"></div>
+      </div>
+      <div class="card">
+        <h2>Batches needing a new holder</h2>
+        <p class="muted small">These batches are held by a wallet that no longer has the role for the batch's stage, so nobody can move them on. Reassign each one to a registered stakeholder of the right role. The status does not change.</p>
+        <div id="strandedBatches"></div>
+      </div>
+      <div class="grid-1-1">
+        <form id="adminTransferForm" class="card form" autocomplete="off">
+          <h2>Transfer System Admin</h2>
+          <div id="adminTransferStatus"></div>
+          <label>New admin wallet address
+            <input name="address" placeholder="0x…" required spellcheck="false" />
+          </label>
+          <button class="btn btn-primary" type="submit">Nominate new admin</button>
+          <p class="hint">Two steps, so a typo cannot lock the contract. Nothing changes until the new wallet connects here and clicks <strong>Accept</strong>. Then this wallet loses admin access.</p>
+        </form>
+        <div class="card">
+          <h2>Role history</h2>
+          <div id="roleHistory"></div>
+        </div>
       </div>
     </section>
 

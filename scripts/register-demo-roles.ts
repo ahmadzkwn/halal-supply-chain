@@ -29,16 +29,22 @@ if (!deployment) {
 const [admin, producer, authority, distributor, retailer, noRole] = await ethers.getSigners();
 const supplyChain = await ethers.getContractAt("HalalSupplyChain", deployment.address, admin);
 
+// [label, address, already registered?, register]. The contract rejects duplicate
+// registrations, so roles that are already in place are skipped (safe to run twice).
 const plan = [
-  ["Producer", producer.address, () => supplyChain.registerProducer(producer.address)],
-  ["Halal Authority", authority.address, () => supplyChain.registerHalalAuthority(authority.address)],
-  ["Distributor", distributor.address, () => supplyChain.registerDistributor(distributor.address)],
-  ["Retailer", retailer.address, () => supplyChain.registerRetailer(retailer.address)],
+  ["Producer", producer.address, () => supplyChain.producers(producer.address), () => supplyChain.registerProducer(producer.address)],
+  ["Halal Authority", authority.address, () => supplyChain.halalAuthorities(authority.address), () => supplyChain.registerHalalAuthority(authority.address)],
+  ["Distributor", distributor.address, () => supplyChain.distributors(distributor.address), () => supplyChain.registerDistributor(distributor.address)],
+  ["Retailer", retailer.address, () => supplyChain.retailers(retailer.address), () => supplyChain.registerRetailer(retailer.address)],
 ] as const;
 
 console.log(`Contract ${deployment.address} on chain ${chainId}\n`);
 console.log(`#0  System Admin     ${admin.address}`);
-for (const [i, [role, address, register]] of plan.entries()) {
+for (const [i, [role, address, isRegistered, register]] of plan.entries()) {
+  if (await isRegistered()) {
+    console.log(`#${i + 1}  ${role.padEnd(16)} ${address}  (already registered)`);
+    continue;
+  }
   const tx = await register();
   await tx.wait();
   console.log(`#${i + 1}  ${role.padEnd(16)} ${address}`);

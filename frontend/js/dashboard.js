@@ -5,10 +5,13 @@
 import { APP_CONFIG } from "./config.js";
 import {
   ROLES,
+  ROLE_BY_EVENT,
+  STAKEHOLDER_ROLES,
   STATUS,
   SupplyChainData,
   addressUrl,
   assertContractReachable,
+  custodyRole,
   ethers,
   explainError,
   getRoles,
@@ -197,6 +200,7 @@ async function onAccountsChanged(accounts) {
 function autoSelectTab() {
   const r = state.roles;
   if (!r) return;
+  if (r.pendingAdmin) return showTab("admin"); // nominated as the new System Admin: show the Accept button
   const first = ["producer", "authority", "distributor", "retailer", "admin"].find((k) => r[k]);
   showTab(first ?? "overview");
 }
@@ -304,12 +308,31 @@ function bindHandlers() {
     try {
       const roles = await getRoles(state.data.contract, ethers.getAddress(raw));
       const held = Object.keys(ROLES).filter((k) => roles[k]);
+      const pending = roles.pendingAdmin ? ' <span class="role-tag">Nominated as System Admin</span>' : "";
       out.innerHTML = held.length
-        ? `<p class="notice notice-ok">${icon("check")}<span>Roles: ${held.map((k) => `<span class="role-tag role-${k}">${esc(ROLES[k].label)}</span>`).join(" ")}</span></p>`
-        : `<p class="notice notice-warn">${icon("info")}This address has no role in the contract.</p>`;
+        ? `<p class="notice notice-ok">${icon("check")}<span>Roles: ${held.map((k) => `<span class="role-tag role-${k}">${esc(ROLES[k].label)}</span>`).join(" ")}${pending}</span></p>`
+        : `<p class="notice notice-warn">${icon("info")}<span>This address has no role in the contract.${pending}</span></p>`;
     } catch (err) {
       out.innerHTML = `<p class="notice notice-bad">${icon("alert")}${esc(explainError(err).message)}</p>`;
     }
+  });
+
+  // ---- UC1 Hand the System Admin role to another wallet (step 1: nominate) ------------------
+  $("#adminTransferForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const raw = form.address.value.trim();
+    if (!ethers.isAddress(raw)) return formError("That is not a valid Ethereum address.");
+    const address = ethers.getAddress(raw);
+    if (sameAddr(address, state.data.admin)) return formError("That wallet is already the System Admin.");
+    const ok = window.confirm(
+      `Nominate ${address} as the new System Admin?\n\n` +
+        "Nothing changes until that wallet connects to this dashboard and clicks Accept. " +
+        "Once it accepts, the current admin wallet loses all admin access.",
+    );
+    if (!ok) return;
+    const done = await runTx("Nominate new System Admin", (c) => c.transferAdmin(address), form.querySelector("[type=submit]"));
+    if (done) form.address.value = "";
   });
 
   // ---- UC2 Create batch -----------------------------------------------------------------
@@ -446,7 +469,64 @@ function handleAction(action, data, el) {
     // ---- UC7 Confirm receipt at the pharmacy
     case "at-retailer":
       return runTx(`Confirm receipt of ${data.batch}`, (c) => c.updateStatusAtRetailer(data.batch), el);
+    // ---- UC1 Revoke one role / remove a wallet / recover stranded batches / admin handover
+    case "revoke-role":
+      return revokeRole(data.role, data.address, el);
+    case "remove-wallet":
+      return removeWallet(data.address, el);
+    case "reassign":
+      return reassignCustody(data.batch, el);
+    case "cancel-admin-transfer":
+      return runTx("Cancel admin nomination", (c) => c.cancelAdminTransfer(), el);
+    case "accept-admin":
+      return runTx("Accept the System Admin role", (c) => c.acceptAdmin(), el);
   }
+}
+
+// ---- UC1 role revocation helpers ---------------------------------------------------------
+
+const sameAddr = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+
+/** Lists batches that would be left without a valid holder if `address` lost `roles`. */
+function strandedBy(address, roles) {
+  return state.data.batchesHeldBy(address).filter((b) => roles.includes(custodyRole(b.status)));
+}
+
+function strandWarning(batches) {
+  if (!batches.length) return "";
+  const ids = batches.slice(0, 5).map((b) => b.batchId).join(", ") + (batches.length > 5 ? ", …" : "");
+  return (
+    `\n\nThis wallet still holds ${batches.length} batch${batches.length === 1 ? "" : "es"} (${ids}). ` +
+    'Nobody can move them on until you reassign them under "Batches needing a new holder".'
+  );
+}
+
+async function revokeRole(roleKey, address, button) {
+  const role = ROLES[roleKey];
+  if (!role?.revoke) return;
+  const extra = roleKey === "authority" ? "\n\nCertificates this wallet already issued stay valid; it just cannot certify any more." : "";
+  const ok = window.confirm(`Revoke the ${role.label} role from ${address}?${extra}${strandWarning(strandedBy(address, [roleKey]))}`);
+  if (!ok) return;
+  await runTx(`Revoke ${role.label}`, (c) => c[role.revoke](address), button);
+}
+
+async function removeWallet(address, button) {
+  const roles = state.data.rolesOf(address).filter((k) => STAKEHOLDER_ROLES.includes(k));
+  const labels = roles.map((k) => ROLES[k].label).join(", ");
+  const ok = window.confirm(
+    `Remove ${address} from the system?\n\nThis revokes every role it holds: ${labels}.` +
+      (roles.includes("authority") ? " Certificates it already issued stay valid." : "") +
+      strandWarning(strandedBy(address, roles)),
+  );
+  if (!ok) return;
+  await runTx("Remove stakeholder wallet", (c) => c.removeStakeholder(address), button);
+}
+
+async function reassignCustody(batchId, button) {
+  const select = button.closest("tr")?.querySelector("select");
+  const to = select?.value;
+  if (!to || !ethers.isAddress(to)) return formError("Choose the new holder first.");
+  await runTx(`Reassign ${batchId}`, (c) => c.reassignCustody(batchId, to), button);
 }
 
 function showTab(tab) {
@@ -518,6 +598,15 @@ function renderBanners() {
       <div class="banner-actions">${Object.keys(state.deployments)
         .map((id) => `<button class="btn btn-sm btn-primary" data-action="switch" data-chain="${id}">Switch to ${esc(networkInfo(id).shortName)}</button>`)
         .join("")}</div></div>`);
+  }
+  if (state.data?.legacy && !state.problem) {
+    out.push(`<div class="banner banner-info">${icon("info")}<div><strong>Older contract version on ${esc(networkInfo(state.chainId).name)}</strong>
+      <p>The contract at this address was deployed before role revocation and admin handover were added, so those buttons will be rejected. Deploy the new version (npm run ${state.chainId === 31337 ? "deploy:local" : "deploy:sepolia"}) to use them.</p></div></div>`);
+  }
+  if (state.roles?.pendingAdmin && walletOnDeployedChain() && !state.problem) {
+    out.push(`<div class="banner banner-info">${icon("key")}<div><strong>You have been nominated as System Admin</strong>
+      <p>${esc(shortAddr(state.data.admin))} wants to hand the System Admin role to this wallet. Accept to take over; the current admin then loses admin access.</p></div>
+      <button class="btn btn-sm btn-primary" data-action="accept-admin">Accept admin role</button></div>`);
   }
   if (state.deployments && !wallet.available) {
     out.push(`<div class="banner banner-info">${icon("info")}<div><strong>MetaMask not detected — read-only mode</strong>
@@ -687,6 +776,23 @@ function activityLine(ev) {
     case "RoleAssigned":
       text = `Role <strong>${esc(ev.role)}</strong> assigned to ${who}`;
       break;
+    case "RoleRevoked":
+      text = `Role <strong>${esc(ev.role)}</strong> revoked from ${who}`;
+      break;
+    case "AdminTransferStarted":
+      text = `${addressHtml(ev.account, c, { showRoles: false })} nominated as the new System Admin`;
+      break;
+    case "AdminTransferCancelled":
+      text = `Admin nomination of ${addressHtml(ev.account, c, { showRoles: false })} cancelled`;
+      break;
+    case "AdminTransferred":
+      text = /^0x0{40}$/i.test(ev.actor)
+        ? `Contract deployed; ${addressHtml(ev.account, c, { showRoles: false })} is the System Admin`
+        : `${addressHtml(ev.account, c, { showRoles: false })} is now the System Admin`;
+      break;
+    case "CustodyReassigned":
+      text = `${id} custody reassigned ${addressHtml(ev.from, c)} → ${addressHtml(ev.to, c)} by the System Admin`;
+      break;
     case "BatchCreated":
       text = `${id} created by ${who}`;
       break;
@@ -708,13 +814,86 @@ function activityLine(ev) {
 // ---- Admin ------------------------------------------------------------------------------
 
 function renderAdmin() {
-  const rows = state.data.roleEvents().map((ev) => [
-    `<span class="role-tag role-${Object.keys(ROLES).find((k) => ROLES[k].event === ev.role) ?? ""}">${esc(ev.role)}</span>`,
-    addressHtml(ev.account, ctx(), { showRoles: false }),
-    `#${ev.blockNumber}`,
-    txLinkHtml(state.chainId, ev.txHash),
-  ]);
-  $("#stakeholderTable").innerHTML = table(["Role", "Address", "Block", "Transaction"], rows, "No roles registered yet.");
+  const dis = canSend() ? "" : "disabled";
+
+  // ---- current stakeholders, with revoke (x) per role and "Remove wallet" per address
+  const people = state.data.stakeholderAddresses();
+  $("#stakeholderTable").innerHTML = table(
+    ["Address", "Roles", "Holding", ""],
+    people.map((addr) => {
+      const roles = state.data.rolesOf(addr).filter((k) => STAKEHOLDER_ROLES.includes(k));
+      const holding = state.data.batchesHeldBy(addr).length;
+      return [
+        addressHtml(addr, ctx(), { showRoles: false }),
+        `<div class="role-chips">${roles
+          .map(
+            (k) => `<span class="role-chip"><span class="role-tag role-${k}">${esc(ROLES[k].label)}</span>
+              <button class="icon-btn" data-action="revoke-role" data-role="${k}" data-address="${esc(addr)}" title="Revoke ${esc(ROLES[k].label)} role" aria-label="Revoke ${esc(ROLES[k].label)} role" ${dis}>${icon("x")}</button></span>`,
+          )
+          .join("")}</div>`,
+        holding ? `<span class="small">${holding} batch${holding === 1 ? "" : "es"}</span>` : '<span class="muted small">—</span>',
+        `<button class="btn btn-sm btn-danger" data-action="remove-wallet" data-address="${esc(addr)}" ${dis}>${icon("trash")}Remove wallet</button>`,
+      ];
+    }),
+    "No stakeholders registered yet.",
+  );
+
+  // ---- batches whose holder lost its role: the admin reassigns them
+  const stranded = state.data.strandedBatches();
+  $("#strandedBatches").innerHTML = table(
+    ["Batch", "Status", "Stuck with", "New holder"],
+    stranded.map((b) => {
+      const role = custodyRole(b.status);
+      const options = state.data.addressesWithRole(role);
+      const control = options.length
+        ? `<div class="reassign-cell"><select class="cell-select" aria-label="New ${esc(ROLES[role].short)} for ${esc(b.batchId)}">${options
+            .map((a) => `<option value="${a}">${esc(ROLES[role].short)} · ${esc(shortAddr(a))}${isMe(a) ? " (you)" : ""}</option>`)
+            .join("")}</select>${actionBtn("reassign", b, `${icon("handoff")}Reassign`)}</div>`
+        : `<span class="muted small">Register a ${esc(ROLES[role].label)} first.</span>`;
+      return [batchCell(b), statusChip(b.status), addressHtml(b.currentOwner, ctx()), control];
+    }),
+    "Every batch is held by a wallet with the right role. Nothing to recover.",
+  );
+
+  // ---- admin handover status
+  const pending = state.data.pendingAdmin;
+  $("#adminTransferStatus").innerHTML = `<dl class="kv">
+      <dt>Current admin</dt><dd>${addressHtml(state.data.admin, ctx(), { showRoles: false })}</dd>
+      <dt>Nominated</dt><dd>${
+        pending
+          ? `<div class="pending-admin">${addressHtml(pending, ctx(), { showRoles: false })}<span class="muted small">Waiting for this wallet to accept.</span>
+              <span>${isMe(pending) ? `<button type="button" class="btn btn-sm btn-primary" data-action="accept-admin" ${dis}>Accept admin role</button>` : ""}
+              <button type="button" class="btn btn-sm btn-secondary" data-action="cancel-admin-transfer" ${dis}>Cancel nomination</button></span></div>`
+          : '<span class="muted">Nobody</span>'
+      }</dd>
+    </dl>`;
+
+  // ---- full audit trail of role and admin changes
+  const history = state.data.roleEvents().slice().reverse();
+  $("#roleHistory").innerHTML = table(
+    ["Change", "Address", "Block"],
+    history.map((ev) => [roleChangeLabel(ev), addressHtml(ev.account, ctx(), { showRoles: false }), `#${ev.blockNumber}<br/>${txLinkHtml(state.chainId, ev.txHash)}`]),
+    "No role changes yet.",
+  );
+}
+
+function roleChangeLabel(ev) {
+  const tag = (text, key = "") => `<span class="role-tag role-${key}">${esc(text)}</span>`;
+  const roleTag = () => tag(ROLES[ROLE_BY_EVENT[ev.role]]?.short ?? ev.role, ROLE_BY_EVENT[ev.role]);
+  switch (ev.name) {
+    case "RoleAssigned":
+      return `Assigned ${roleTag()}`;
+    case "RoleRevoked":
+      return `<span class="chip chip-bad">Revoked</span> ${roleTag()}`;
+    case "AdminTransferStarted":
+      return `Nominated as ${tag("Admin", "admin")}`;
+    case "AdminTransferCancelled":
+      return `Nomination cancelled`;
+    case "AdminTransferred":
+      return `Became ${tag("Admin", "admin")}`;
+    default:
+      return esc(ev.name);
+  }
 }
 
 // ---- Producer ---------------------------------------------------------------------------
@@ -729,7 +908,11 @@ function renderProducer() {
     form.expDate.value = exp.toISOString().slice(0, 10);
   }
 
-  const mine = state.data.batchList().filter((b) => isMe(b.producer)).reverse();
+  // Batches this wallet produced, plus any the admin reassigned to it from a removed Producer
+  const mine = state.data
+    .batchList()
+    .filter((b) => isMe(b.producer) || (b.status <= 1 && isMe(b.currentOwner)))
+    .reverse();
   fillDatalist("producerReadyList", mine.filter((b) => b.status === 1 && isMe(b.currentOwner)));
   fillRoleSelects();
 

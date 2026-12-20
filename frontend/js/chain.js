@@ -21,17 +21,28 @@ export const STATUS = [
   { key: "AtRetailer", label: "At Retailer", hint: "Received by the pharmacy and available for sale" },
 ];
 
-/** Stakeholder roles. `event` is the string emitted in RoleAssigned(role, account). */
+/** Stakeholder roles. `event` is the string emitted in RoleAssigned / RoleRevoked(role, account). */
 export const ROLES = {
   admin: { label: "System Admin", short: "Admin", event: null },
-  producer: { label: "Producer", short: "Producer", event: "Producer", register: "registerProducer" },
-  authority: { label: "Halal Authority (JAKIM)", short: "JAKIM", event: "HalalAuthority", register: "registerHalalAuthority" },
-  distributor: { label: "Distributor", short: "Distributor", event: "Distributor", register: "registerDistributor" },
-  retailer: { label: "Retailer (Pharmacy)", short: "Retailer", event: "Retailer", register: "registerRetailer" },
+  producer: { label: "Producer", short: "Producer", event: "Producer", register: "registerProducer", revoke: "revokeProducer" },
+  authority: { label: "Halal Authority (JAKIM)", short: "JAKIM", event: "HalalAuthority", register: "registerHalalAuthority", revoke: "revokeHalalAuthority" },
+  distributor: { label: "Distributor", short: "Distributor", event: "Distributor", register: "registerDistributor", revoke: "revokeDistributor" },
+  retailer: { label: "Retailer (Pharmacy)", short: "Retailer", event: "Retailer", register: "registerRetailer", revoke: "revokeRetailer" },
 };
-const ROLE_BY_EVENT = Object.fromEntries(
+/** Stakeholder role keys (everything except the admin). */
+export const STAKEHOLDER_ROLES = ["producer", "authority", "distributor", "retailer"];
+export const ROLE_BY_EVENT = Object.fromEntries(
   Object.entries(ROLES).filter(([, r]) => r.event).map(([k, r]) => [r.event, k]),
 );
+
+/** Role that must hold custody of a batch at each status (mirrors _custodyRole in the contract). */
+export function custodyRole(status) {
+  if (status <= 1) return "producer";
+  if (status <= 3) return "distributor";
+  return "retailer";
+}
+
+const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 
 export async function loadContractInfo() {
   const bust = `?v=${Date.now()}`;
@@ -194,8 +205,9 @@ export async function fetchBatch(contract, batchId) {
 }
 
 export async function getRoles(contract, address) {
-  const [admin, producer, authority, distributor, retailer] = await Promise.all([
+  const [admin, pendingAdmin, producer, authority, distributor, retailer] = await Promise.all([
     contract.admin(),
+    readPendingAdmin(contract),
     contract.producers(address),
     contract.halalAuthorities(address),
     contract.distributors(address),
@@ -203,11 +215,38 @@ export async function getRoles(contract, address) {
   ]);
   return {
     admin: admin.toLowerCase() === address.toLowerCase(),
+    pendingAdmin: !!pendingAdmin && pendingAdmin.toLowerCase() === address.toLowerCase(),
     producer,
     authority,
     distributor,
     retailer,
   };
+}
+
+/**
+ * pendingAdmin(), or undefined when the contract at this address is the older version
+ * that cannot revoke roles or hand over the admin role (deployed before this feature).
+ */
+async function readPendingAdmin(contract) {
+  try {
+    const a = await contract.pendingAdmin();
+    return a === ZERO_ADDRESS ? null : a;
+  } catch (err) {
+    if (err?.code === "CALL_EXCEPTION" || err?.code === "BAD_DATA") return undefined;
+    throw err;
+  }
+}
+
+/**
+ * Status of the wallet that certified a batch:
+ *   { current: still a Halal Authority, revokedAt: unix time of its last revocation (0 = never) }
+ */
+export async function certifierStatus(contract, address) {
+  const [current, revokedAt] = await Promise.all([
+    contract.halalAuthorities(address),
+    contract.authorityRevokedAt(address).catch(() => 0n), // older contract version: no such mapping
+  ]);
+  return { current, revokedAt: Number(revokedAt) };
 }
 
 /** Reads every event of the contract between two blocks, in chunks (RPCs limit the range). */
@@ -239,7 +278,16 @@ function normalizeEvent(log) {
   };
   switch (base.name) {
     case "RoleAssigned":
+    case "RoleRevoked":
       return { ...base, role: a.role, account: a.account };
+    case "AdminTransferStarted":
+      return { ...base, actor: a.currentAdmin, account: a.pendingAdmin };
+    case "AdminTransferCancelled":
+      return { ...base, actor: a.currentAdmin, account: a.cancelledAdmin };
+    case "AdminTransferred":
+      return { ...base, actor: a.previousAdmin, account: a.newAdmin };
+    case "CustodyReassigned":
+      return { ...base, batchId: a.batchId, actor: a.admin, from: a.from, to: a.to, timestamp: Number(a.timestamp) };
     case "BatchCreated":
       return { ...base, batchId: a.batchId, productName: a.productName, actor: a.producer, timestamp: Number(a.timestamp) };
     case "BatchCertified":
@@ -257,7 +305,8 @@ function normalizeEvent(log) {
  * Everything the UI shows, rebuilt from the blockchain:
  *  - events      : full audit trail (the contract's emitted events)
  *  - batches     : Map batchId -> Batch struct (from getBatch)
- *  - stakeholders: Map address(lowercase) -> Set of role keys (from RoleAssigned events)
+ *  - stakeholders: Map address(lowercase) -> Set of role keys currently held
+ *                  (RoleAssigned adds a role, RoleRevoked removes it, replayed in order)
  * Refreshes are incremental: only blocks not read yet are queried.
  */
 export class SupplyChainData {
@@ -269,6 +318,8 @@ export class SupplyChainData {
     this.batches = new Map();
     this.stakeholders = new Map();
     this.admin = null;
+    this.pendingAdmin = null;
+    this.legacy = false; // true = older contract without revocation / admin handover
     this.latestBlock = null;
     this.nextBlock = Number(deployment.deployBlock ?? 0);
     this.setProvider(provider);
@@ -288,15 +339,22 @@ export class SupplyChainData {
       this.nextBlock = latest + 1;
     }
     this.latestBlock = latest;
-    this.admin ??= await this.contract.admin();
+    // The admin can change hands (transferAdmin / acceptAdmin), so read it every time
+    const [admin, pendingAdmin] = await Promise.all([this.contract.admin(), readPendingAdmin(this.contract)]);
+    this.admin = admin;
+    this.legacy = pendingAdmin === undefined;
+    this.pendingAdmin = pendingAdmin ?? null;
 
     this.stakeholders = new Map();
     for (const ev of this.events) {
-      if (ev.name !== "RoleAssigned") continue;
+      if (ev.name !== "RoleAssigned" && ev.name !== "RoleRevoked") continue;
       const key = ev.account.toLowerCase();
+      const role = ROLE_BY_EVENT[ev.role] ?? ev.role;
       if (!this.stakeholders.has(key)) this.stakeholders.set(key, new Set());
-      this.stakeholders.get(key).add(ROLE_BY_EVENT[ev.role] ?? ev.role);
+      if (ev.name === "RoleAssigned") this.stakeholders.get(key).add(role);
+      else this.stakeholders.get(key).delete(role);
     }
+    for (const [key, roles] of this.stakeholders) if (!roles.size) this.stakeholders.delete(key);
 
     const ids = this.batchIds();
     const structs = await Promise.all(ids.map((id) => this.contract.getBatch(id)));
@@ -336,8 +394,26 @@ export class SupplyChainData {
       .map(([addr]) => ethers.getAddress(addr));
   }
 
+  /** Addresses that currently hold at least one stakeholder role. */
+  stakeholderAddresses() {
+    return [...this.stakeholders.keys()].map((a) => ethers.getAddress(a));
+  }
+
+  /** Batches whose current holder is this address. */
+  batchesHeldBy(address) {
+    if (!address) return [];
+    return this.batchList().filter((b) => b.currentOwner.toLowerCase() === address.toLowerCase());
+  }
+
+  /** Batches whose holder no longer has the role its stage needs: only the admin can move them on. */
+  strandedBatches() {
+    return this.batchList().filter((b) => !this.stakeholders.get(b.currentOwner.toLowerCase())?.has(custodyRole(b.status)));
+  }
+
+  /** Audit trail of every role / admin change. */
   roleEvents() {
-    return this.events.filter((e) => e.name === "RoleAssigned");
+    const names = ["RoleAssigned", "RoleRevoked", "AdminTransferStarted", "AdminTransferCancelled", "AdminTransferred"];
+    return this.events.filter((e) => names.includes(e.name));
   }
 }
 

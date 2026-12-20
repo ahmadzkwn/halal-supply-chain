@@ -71,6 +71,7 @@ const ICON_PATHS = {
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
   copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+  trash: '<path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>',
 };
 
 export function icon(name, cls = "") {
@@ -167,6 +168,13 @@ function describeEvent(ev, ctx) {
       return ev.newStatus === 3
         ? { icon: "truck", title: "Shipment in transit", body: who }
         : { icon: "store", title: "Received at the pharmacy", body: who };
+    case "CustodyReassigned":
+      return {
+        icon: "key",
+        title: "Custody reassigned by the System Admin",
+        body: `<div class="handoff">${addressHtml(ev.from, ctx)}<span class="arrow">${icon("handoff")}</span>${addressHtml(ev.to, ctx)}</div>
+          <div class="muted small">The previous holder's role was revoked, so the System Admin moved the batch to another registered stakeholder.</div>`,
+      };
     default:
       return { icon: "info", title: ev.name, body: who };
   }
